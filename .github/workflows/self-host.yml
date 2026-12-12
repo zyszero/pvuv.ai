@@ -1,0 +1,64 @@
+name: Self-host PVUV
+run-name: ${{ inputs.publish && 'Deploy' || 'Check' }} PVUV on workers.dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: Publish to the Cloudflare Free account after checks pass
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pvuv-production
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: npm run config:gen && npm run typecheck
+      - run: npm run db:migrate:local
+      - run: node scripts/workers-dev.mjs --dry-run
+
+  deploy:
+    needs: check
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    environment: pvuv-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-fund --no-audit && npm run config:gen
+      - name: Provision, migrate, publish and verify
+        run: node scripts/workers-dev.mjs --publish
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PVUV_WORKERS_SUBDOMAIN: ${{ secrets.PVUV_WORKERS_SUBDOMAIN }}
+          PVUV_HMAC_KEY: ${{ secrets.PVUV_HMAC_KEY }}
+          PVUV_ADMIN_EMAIL: ${{ secrets.PVUV_ADMIN_EMAIL }}
+          PVUV_GH_CLIENT_ID: ${{ secrets.PVUV_GH_CLIENT_ID }}
+          PVUV_GH_CLIENT_SECRET: ${{ secrets.PVUV_GH_CLIENT_SECRET }}

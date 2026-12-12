@@ -18,6 +18,9 @@ await build({
   minify: true,
   format: 'iife',
   target: 'es2019',
+  define: {
+    __PVUV_INGEST_ORIGIN__: JSON.stringify(process.env.PVUV_INGEST_ORIGIN || 'https://in.pvuv.ai'),
+  },
   legalComments: 'none',
 });
 

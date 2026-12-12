@@ -1,5 +1,7 @@
 # pvuv.ai
 
+> **本 fork 支持 [GitHub Actions 部署到 workers.dev](./docs/WORKERS_DEV.zh-CN.md)**，使用 GitHub 登录，无需修改 DNS。下方原版指南关于付费队列的要求已经过时，[Cloudflare Queues 有免费额度](https://developers.cloudflare.com/queues/platform/pricing/)。
+
 **注重隐私的网站统计,内置无效流量识别与广告防护。可以直接用官方托管服务,也可以完全自己部署在 Cloudflare 上。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)

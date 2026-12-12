@@ -41,7 +41,7 @@
 
   <div class="step">
     <h2>2 · Ingest endpoint</h2>
-    <p class="hint">Where your <code>f.js</code> sends events. Default is <code>in.&lt;your-domain&gt;</code> — change it if your ingest host differs.</p>
+    <p class="hint">Where your <code>f.js</code> sends events. Defaults to the ingest host configured for this console.</p>
     <label class="small">Ingest base URL</label>
     <input id="ingestUrl" placeholder="https://in.example.com">
     <div id="ingest" style="margin-top:10px"></div>
@@ -60,7 +60,7 @@
   </div>
 
   <div id="summary"></div>
-  <p><button id="run" class="btn primary" style="min-height:38px;padding:8px 18px">Run self-check</button></p>
+  <p><button id="run" class="btn primary" style="min-height:38px;padding:8px 18px" disabled>Run self-check</button></p>
   <p class="kv">Trouble? See the <a class="doc" href="https://github.com/qiayue/pvuv.ai/blob/main/DEPLOY.md#troubleshooting">deployment troubleshooting guide</a>.</p>
 </main>
 <script>
@@ -178,10 +178,14 @@ async function run() {
   $('run').disabled = false;
 }
 
-$('ingestUrl').value = defaultIngest();
 $('run').addEventListener('click', run);
-// make sure we're logged in before showing anything actionable
-fetch('/api/me').then((r) => { if (r.status === 401) location.href = '/login.html'; });
+fetch('/api/me').then(guard).then(async (r) => {
+  if (!r.ok) throw new Error('Could not load the ingest host');
+  const { ingest_host } = await r.json();
+  const fallback = defaultIngest();
+  $('ingestUrl').value = ingest_host && location.protocol === 'https:' ? 'https://' + ingest_host : fallback;
+  $('run').disabled = false;
+}).catch((err) => setRows('env', [rowHtml('fail', 'Console configuration', err.message)]));
 </script>
 </body>
 </html>

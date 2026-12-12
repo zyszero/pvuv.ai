@@ -1,5 +1,7 @@
 # pvuv.ai
 
+> **This fork** supports a [manual GitHub Actions deployment on workers.dev](./docs/WORKERS_DEV.zh-CN.md) with GitHub login. It runs within Cloudflare Free limits without DNS changes. The upstream custom-domain guide below predates [Queues on Workers Free](https://developers.cloudflare.com/queues/platform/pricing/).
+
 **Privacy-conscious web analytics with built-in invalid-traffic detection and ad protection. Use the hosted service, or run the whole thing yourself on Cloudflare.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)

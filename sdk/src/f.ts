@@ -25,6 +25,8 @@ import { COOKIE, VISITOR_TTL_DAYS, SESSION_IDLE_MS } from '../../shared/ids';
 import type { IncomingEvent } from '../../shared/events';
 import type { XPayload } from '../../shared/flags';
 
+declare const __PVUV_INGEST_ORIGIN__: string;
+
 (() => {
   const win = window;
   const doc = document;
@@ -36,7 +38,7 @@ import type { XPayload } from '../../shared/flags';
   const siteId = script.getAttribute('data-site');
   if (!siteId) return;
 
-  const api = (script.getAttribute('data-api') || 'https://in.pvuv.ai').replace(/\/+$/, '');
+  const api = (script.getAttribute('data-api') || __PVUV_INGEST_ORIGIN__).replace(/\/+$/, '');
   const spa = script.getAttribute('data-spa') === 'true';
   const sensorsOff = script.getAttribute('data-sensors') === 'off';
   const excludeGlobs = (script.getAttribute('data-exclude') || '')
