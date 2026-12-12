@@ -18,7 +18,7 @@
  */
 
 import type { Env } from './index';
-import { localYMD, localDaySpan, addDays } from '../../../shared/tz';
+import { localYMD, localDaySpan, addDays, tzOffsetMs } from '../../../shared/tz';
 import { SESSION_IDLE_MS, SESSION_MAX_SPAN_MS } from '../../../shared/ids';
 
 /** Longest a session can possibly span: it is cut after 30 min idle and again
@@ -33,9 +33,7 @@ const SETTLE_HOURS = 2;
 /** Hour-of-day (0–23) at `ts` in an IANA timezone. */
 function localHour(ts: number, tz: string): number {
   try {
-    // hourCycle 'h23', not hour12:false — the latter formats midnight as "24"
-    // on some ICU builds, which would skip the one run that matters most.
-    return Number(new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(new Date(ts)));
+    return new Date(tz === 'UTC' ? ts : ts + tzOffsetMs(ts, tz)).getUTCHours();
   } catch {
     return new Date(ts).getUTCHours(); // unknown zone → UTC, same as localYMD's fallback
   }

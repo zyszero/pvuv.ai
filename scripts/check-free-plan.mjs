@@ -29,7 +29,18 @@ function countCalls(db) {
 const now = Date.parse('2026-07-29T10:30:00Z'); // within the initial migrated partition
 const day = 86400000;
 const sites = ['test1', 'test2', 'test3', 'test4'];
-async function test(env, { cron, runAnomalyDetection }) {
+async function test(env, { cron, runAnomalyDetection, localDaySpan, localYMD }) {
+  // Reusing a formatter must not reuse an offset across DST transitions.
+  for (const [zone, month, date, hours] of [
+    ['UTC', 1, 1, 24], ['America/New_York', 3, 8, 23], ['America/New_York', 11, 1, 25],
+    ['Australia/Lord_Howe', 4, 5, 24.5], ['Asia/Shanghai', 7, 29, 24], ['Asia/Kathmandu', 7, 29, 24],
+  ]) {
+    const span = localDaySpan(zone, 2026, month - 1, date);
+    assert.equal(span.endTs - span.startTs, hours * 3600000);
+    assert.deepEqual(localYMD(span.startTs, zone), { y: 2026, m0: month - 1, d: date });
+    assert.deepEqual(localYMD(span.endTs - 1, zone), { y: 2026, m0: month - 1, d: date });
+    assert.notDeepEqual(localYMD(span.endTs, zone), localYMD(span.startTs, zone));
+  }
   const db = env.DB;
   const sql = (s, ...args) => db.prepare(s).bind(...args);
   for (const id of sites) {
@@ -94,6 +105,7 @@ try {
     stdin: { resolveDir: process.cwd(), contents: `
       export { default as cron } from './workers/cron/src/index.ts';
       export { runAnomalyDetection } from './workers/cron/src/anomaly.ts';
+      export { localDaySpan, localYMD } from './shared/tz.ts';
     ` },
     bundle: true, outfile, format: 'esm', platform: 'node',
     define: { 'Date.now': 'fixtureNow' }, banner: { js: 'const fixtureNow = () => ' + now + ';' },

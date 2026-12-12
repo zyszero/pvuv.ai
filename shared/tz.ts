@@ -12,14 +12,25 @@
 
 const DAY_MS = 86400e3;
 
-/** Offset (ms) of a timezone at a given instant: local wall-clock − UTC. */
-export function tzOffsetMs(instant: number, tz: string): number {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz, hourCycle: 'h23', // force 00–23 so midnight is never "24"
+// Reuse the formatter, never a timezone offset. The latter can change within
+// a single day (DST). Bound the cache on Workers serving many sites.
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function wallClock(tz: string): Intl.DateTimeFormat {
+  const existing = clocks.get(tz);
+  if (existing) return existing;
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23',
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
-    // `hourCycle` is valid at runtime but missing from the pinned TS lib
   } as Intl.DateTimeFormatOptions);
+  if (clocks.size >= 32) clocks.delete(clocks.keys().next().value!);
+  clocks.set(tz, formatter);
+  return formatter;
+}
+
+/** Offset (ms) of a timezone at a given instant: local wall-clock − UTC. */
+export function tzOffsetMs(instant: number, tz: string): number {
+  const dtf = wallClock(tz);
   const p: Record<string, string> = {};
   for (const part of dtf.formatToParts(new Date(instant))) p[part.type] = part.value;
   let hour = parseInt(p.hour, 10);
@@ -30,7 +41,11 @@ export function tzOffsetMs(instant: number, tz: string): number {
 
 /** Local calendar Y / M(0-based) / D of an instant, in tz. */
 export function localYMD(instant: number, tz: string): { y: number; m0: number; d: number } {
-  const dtf = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  if (tz === 'UTC') {
+    const date = new Date(instant);
+    return { y: date.getUTCFullYear(), m0: date.getUTCMonth(), d: date.getUTCDate() };
+  }
+  const dtf = wallClock(tz);
   const p: Record<string, string> = {};
   for (const part of dtf.formatToParts(new Date(instant))) p[part.type] = part.value;
   return { y: +p.year, m0: +p.month - 1, d: +p.day };
@@ -39,6 +54,7 @@ export function localYMD(instant: number, tz: string): { y: number; m0: number; 
 /** UTC instant of local midnight (00:00) for calendar day (y, m0, d) in tz. */
 export function localMidnightUtc(tz: string, y: number, m0: number, d: number): number {
   const guess = Date.UTC(y, m0, d);
+  if (tz === 'UTC') return guess;
   const off = tzOffsetMs(guess, tz);
   let t = guess - off;
   const off2 = tzOffsetMs(t, tz); // refine across a DST transition
