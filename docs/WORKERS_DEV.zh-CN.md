@@ -29,6 +29,8 @@
 
 换 GitHub 主邮箱时请同步更新 `PVUV_ADMIN_EMAIL` 并重新发布。更换 HMAC 密钥会影响现有会话和访问令牌。部署令牌可在 Cloudflare 账户设置里撤销，撤销后现有服务继续运行，下次发布前要更新 GitHub 中对应的 Secret。
 
-本地可用 Node.js 22 运行 `npm ci`、`npm run typecheck`、`npm run db:migrate:local` 和 `node scripts/workers-dev.mjs --dry-run`。试构建使用示例地址，不要单独上传它的 SDK。正式发布会重新构建并校验地址。
+本地可用 Node.js 22 运行 `npm ci`、`npm run typecheck`、`node scripts/check-free-plan.mjs` 和 `node scripts/workers-dev.mjs --dry-run`。试构建使用示例地址，不要单独上传它的 SDK。正式发布会重新构建并校验地址。
+
+检查脚本在独立的本地 D1 上执行全部迁移，模拟 4 个小站点运行小时汇总和每日分析，检查 D1 调用次数、告警和重复执行的结果。实际用量还取决于数据量、触发的判定规则和存储分区。此测试不模拟云端 CPU 时间上限。
 
 请留意 [Queues 免费额度](https://developers.cloudflare.com/queues/platform/pricing/)、[Workers 资源上限](https://developers.cloudflare.com/workers/platform/limits/) 和 [D1 限制](https://developers.cloudflare.com/d1/platform/limits/)。队列读取、写入和删除分别计数，一次访问可能产生多个事件。免费额度与账户内其他应用共用。

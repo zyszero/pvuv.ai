@@ -33,7 +33,8 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-fund --no-audit
       - run: npm run config:gen && npm run typecheck
-      - run: npm run db:migrate:local
+      - name: Test migrations, rollups and daily D1 calls locally
+        run: node scripts/check-free-plan.mjs
       - run: node scripts/workers-dev.mjs --dry-run
 
   deploy:

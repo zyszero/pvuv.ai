@@ -28,6 +28,7 @@ const DIST_DEFAULTS = {
 };
 
 interface SiteDay { day: string; pv: number; uv: number; bot_count: number; suspect_count: number }
+interface SourceDay { day: string; source: string; uv: number }
 interface Finding { dimension: string; baseline: number; actual: number; deviation: number; evidence: string }
 interface TopRow { top_sig: string; top: number; total: number }
 
@@ -66,12 +67,32 @@ async function analyzeSite(
 
   const findings: Finding[] = [];
 
-  // --- site-level: pageviews, invalid share ---
-  const siteRows = (await db.prepare(
-    `SELECT day, pv, uv, bot_count, suspect_count
-     FROM rollup_site_daily WHERE site_id = ? AND day BETWEEN ? AND ? ORDER BY day`,
-  ).bind(siteId, baseStart, yday).all<SiteDay>()).results;
+  // A D1 batch counts as one request towards the Workers Free limit. Read
+  // the same snapshot for all metrics, even across a month boundary.
+  const ys = localDaySpan(tz, y.y, y.m0, y.d);
+  const bStart = localDaySpan(tz, b.y, b.m0, b.d).startTs;
+  const tables = tablesForSpan(bStart, ys.endTs, existing);
+  const reads = [
+    db.prepare(`SELECT day, pv, uv, bot_count, suspect_count
+      FROM rollup_site_daily WHERE site_id = ? AND day BETWEEN ? AND ? ORDER BY day`).bind(siteId, baseStart, yday),
+    db.prepare(`SELECT day, COALESCE(source, '(direct)') AS source, uv
+      FROM rollup_source_daily WHERE site_id = ? AND day BETWEEN ? AND ?`).bind(siteId, baseStart, yday),
+    entryTopQuery(db, siteId, ys.startTs, ys.endTs),
+    entryTopQuery(db, siteId, bStart, ys.startTs),
+  ];
+  if (tables.length) {
+    const bkt = Math.max(1, Math.round(D.screen_bucket_px));
+    reads.push(
+      deviceTopQuery(db, tables, siteId, ys.startTs, ys.endTs, bkt),
+      deviceTopQuery(db, tables, siteId, bStart, ys.startTs, bkt),
+    );
+  }
+  const [days, sources, entriesToday, entriesBase, devicesToday, devicesBase] = await db.batch(reads) as [
+    D1Result<SiteDay>, D1Result<SourceDay>, D1Result<TopRow>, D1Result<TopRow>, D1Result<TopRow>?, D1Result<TopRow>?,
+  ];
 
+  // --- site-level: pageviews, invalid share ---
+  const siteRows = days.results;
   const target = siteRows.find((r) => r.day === yday);
   const base = siteRows.filter((r) => r.day !== yday);
 
@@ -97,13 +118,8 @@ async function analyzeSite(
   }
 
   // --- per-source: a single source surging vs its own recent norm ---
-  const srcRows = (await db.prepare(
-    `SELECT day, COALESCE(source, '(direct)') AS source, uv
-     FROM rollup_source_daily WHERE site_id = ? AND day BETWEEN ? AND ?`,
-  ).bind(siteId, baseStart, yday).all<{ day: string; source: string; uv: number }>()).results;
-
   const bySource = new Map<string, { base: number[]; today: number }>();
-  for (const r of srcRows) {
+  for (const r of sources.results) {
     let g = bySource.get(r.source);
     if (!g) { g = { base: [], today: 0 }; bySource.set(r.source, g); }
     if (r.day === yday) g.today += r.uv; else g.base.push(r.uv);
@@ -125,28 +141,20 @@ async function analyzeSite(
   // onto one device profile / landing page. Compare yesterday's top-value share
   // against the baseline window's; flag a JUMP (so a site that is legitimately
   // concentrated stays quiet — only a change trips it).
-  const ys = localDaySpan(tz, y.y, y.m0, y.d);                 // yesterday span
-  const bStart = localDaySpan(tz, b.y, b.m0, b.d).startTs;      // baseline window start
-  const tables = tablesForSpan(bStart, ys.endTs, existing);
-  if (tables.length) {
-    const bkt = Math.max(1, Math.round(D.screen_bucket_px));
-    const devToday = await deviceTop(db, tables, siteId, ys.startTs, ys.endTs, bkt);
-    const devBase = await deviceTop(db, tables, siteId, bStart, ys.startTs, bkt);
-    const f1 = concentrationFinding('device', 'Clean traffic collapsed onto one device profile', 'pageviews', devToday, devBase, D);
-    if (f1) findings.push(f1);
-  }
-  const entToday = await entryTop(db, siteId, ys.startTs, ys.endTs);
-  const entBase = await entryTop(db, siteId, bStart, ys.startTs);
-  const f2 = concentrationFinding('entry_page', 'Clean visits concentrated on one landing page', 'sessions', entToday, entBase, D);
+  const f1 = concentrationFinding('device', 'Clean traffic collapsed onto one device profile', 'pageviews',
+    devicesToday?.results[0] ?? null, devicesBase?.results[0] ?? null, D);
+  if (f1) findings.push(f1);
+  const f2 = concentrationFinding('entry_page', 'Clean visits concentrated on one landing page', 'sessions',
+    entriesToday.results[0] ?? null, entriesBase.results[0] ?? null, D);
   if (f2) findings.push(f2);
 
-  // idempotent: replace yesterday's reports for this site
-  await db.prepare('DELETE FROM anomaly_reports WHERE site_id = ? AND day = ?').bind(siteId, yday).run();
-  if (findings.length === 0) return 0;
-  await db.batch(findings.map((f) => db.prepare(
+  // Replace yesterday's reports for this site atomically, including empty results.
+  const clear = db.prepare('DELETE FROM anomaly_reports WHERE site_id = ? AND day = ?').bind(siteId, yday);
+  const inserts = findings.map((f) => db.prepare(
     `INSERT INTO anomaly_reports (site_id, day, dimension, baseline, actual, deviation, evidence, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-  ).bind(siteId, yday, f.dimension, f.baseline, f.actual, f.deviation, f.evidence, now)));
+  ).bind(siteId, yday, f.dimension, f.baseline, f.actual, f.deviation, f.evidence, now));
+  await db.batch([clear, ...inserts]);
   return findings.length;
 }
 
@@ -162,10 +170,9 @@ function tablesForSpan(startTs: number, endTs: number, existing: Set<string>): s
 
 /** Top device signature (browser|os|screen-width bucket) among CLEAN pageviews
  *  in the span, with its count and the total — one row, or null if no data. */
-async function deviceTop(
+function deviceTopQuery(
   db: D1Database, tables: string[], siteId: string, startTs: number, endTs: number, bucket: number,
-): Promise<TopRow | null> {
-  if (tables.length === 0) return null;
+): D1PreparedStatement {
   const sig = `COALESCE(browser,'?')||'|'||COALESCE(os,'?')||'|'||CAST(COALESCE(screen_w,0)/${bucket} AS INT)`;
   const parts = tables.map((t) =>
     `SELECT ${sig} AS sig FROM ${t} WHERE site_id = ? AND event = 'pageview' AND verdict = 'clean' AND ts >= ? AND ts < ?`);
@@ -173,18 +180,18 @@ async function deviceTop(
   return db.prepare(`
     WITH e AS (${parts.join(' UNION ALL ')}), g AS (SELECT sig, COUNT(*) AS c FROM e GROUP BY sig)
     SELECT sig AS top_sig, c AS top, (SELECT SUM(c) FROM g) AS total FROM g ORDER BY c DESC LIMIT 1
-  `).bind(...binds).first<TopRow>();
+  `).bind(...binds);
 }
 
 /** Top entry page among CLEAN sessions in the span. */
-async function entryTop(db: D1Database, siteId: string, startTs: number, endTs: number): Promise<TopRow | null> {
+function entryTopQuery(db: D1Database, siteId: string, startTs: number, endTs: number): D1PreparedStatement {
   return db.prepare(`
     WITH g AS (
       SELECT COALESCE(entry_page, '?') AS sig, COUNT(*) AS c FROM sessions
       WHERE site_id = ? AND started_at >= ? AND started_at < ? AND verdict = 'clean' GROUP BY sig
     )
     SELECT sig AS top_sig, c AS top, (SELECT SUM(c) FROM g) AS total FROM g ORDER BY c DESC LIMIT 1
-  `).bind(siteId, startTs, endTs).first<TopRow>();
+  `).bind(siteId, startTs, endTs);
 }
 
 /** Build a finding when yesterday's top-value share is both high in absolute
